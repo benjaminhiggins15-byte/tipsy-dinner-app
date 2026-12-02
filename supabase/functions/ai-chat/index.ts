@@ -20,9 +20,9 @@ const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 // Anthropic directly (compute-slice's Stage 2 selection routes back through
 // this function server-to-server) — so this is the one place usage needs to
 // be captured. See llm_usage migration for the call_type whitelist.
-const MODEL = 'claude-sonnet-4-5'
-const INPUT_RATE_PER_MTOK = 3
-const OUTPUT_RATE_PER_MTOK = 15
+const MODEL = 'claude-sonnet-5-5'
+const INPUT_RATE_PER_MTOK = 2
+const OUTPUT_RATE_PER_MTOK = 10
 
 const KNOWN_CALL_TYPES = new Set([
   'build-chat',
