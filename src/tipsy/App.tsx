@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { getAllCategories, getRecipesForCategory, getSavedRecipesAll, loadCustomCategories, saveRecipe, updateSavedRecipe, migrateRecipesFromLocalStorage, deleteCustomCategory, shareRecipeSnapshot, type Recipe, type SavedRecipe, type CookEvent, type RecipeStep, normalizeStep, loadGroceryItems, addGroceryItems, toggleGroceryItemChecked, clearGroceryItems, addManualGroceryItem, enrichGroceryItems, type GroceryItem, parseSSEStream, groupGroceryItems, type GroceryRow, GROCERY_AISLE_LABELS, GROCERY_ENRICHMENT_HOLD_MS, shareGroceryList, addCookEvent, updateCookEvent, deleteCookEvent, headlineRatingFromEvents, uploadRecipePhoto, removeRecipePhoto, uploadCookPhoto, removeCookPhoto, getCookPhotoSignedUrl, postCook, unpostCook, getCookFeed, type CookFeedPost, COOK_FEED_PAGE_SIZE, deriveHandleFromName, sendRecipeToFriends, searchProfiles, getMyConnections, type ProfileSearchResult, type PendingReceivedRecipe, getPendingReceivedRecipes, type SuggestedRecipeDetail, getSuggestedRecipeDetail, type StructuredAllergies, getRecipeSnapshotByToken, type RecipeShareSnapshot, PENDING_SHARE_TOKEN_KEY, type DiscoveredRecipe, getAccessToken, getCookPost, getSavedGroupingIdForPost, type CookPostDetail, listMyPlans } from "./data";
 import { type CropRect, compressImageFile } from "./image";
 import { PhotoCropOverlay } from "./PhotoCropOverlay";
@@ -35,6 +36,7 @@ import {
   IconMessageCircle,
   IconLink,
   IconCheck,
+  IconCamera,
 } from "@tabler/icons-react";
 import { selectDailyChips, getRecentlyShownChipIds, recordShownChipIds } from "./chips";
 import { ChatBubble, TypingBubble, CookInputBar } from "./ChatUI";
@@ -3452,7 +3454,6 @@ function RecipeCard({
   const [logPostPublicly, setLogPostPublicly] = useState(false);
   const [postingLog, setPostingLog] = useState(false);
   const [postError, setPostError] = useState(false);
-  const [cookPhotoMenuOpen, setCookPhotoMenuOpen] = useState(false);
   const [confirmRemoveCookPhoto, setConfirmRemoveCookPhoto] = useState(false);
   const [cookCropFile, setCookCropFile] = useState<File | null>(null);
   const cookPhotoInputRef = useRef<HTMLInputElement>(null);
@@ -3828,6 +3829,9 @@ function RecipeCard({
     setCookPhotoError(null);
     setCookPhotoSignedUrl(null);
     clearPendingCookPhoto();
+    // An unconfirmed crop (file picked, overlay never confirmed/cancelled)
+    // must not resurface after the sheet closes.
+    setCookCropFile(null);
   };
 
   const handleSaveLog = async () => {
@@ -4141,15 +4145,10 @@ function RecipeCard({
   // Create mode has no id yet, so the cropped photo is held in
   // pendingCookPhotoBlob and uploaded by handleSaveLog once the event is saved.
   function handleCookCameraIconClick() {
-    if (cookPhotoHasPhoto) {
-      setCookPhotoMenuOpen(true);
-    } else {
-      cookPhotoInputRef.current?.click();
-    }
+    cookPhotoInputRef.current?.click();
   }
 
   function handleCookReplacePhoto() {
-    setCookPhotoMenuOpen(false);
     cookPhotoInputRef.current?.click();
   }
 
@@ -4217,7 +4216,6 @@ function RecipeCard({
   }
 
   function handleCookRemovePhotoRequest() {
-    setCookPhotoMenuOpen(false);
     // Gated on pendingCookPhotoBlob itself, not logMode — logMode may already
     // be "edit" here (flipped right after a brand-new cook's insert) while
     // this photo is still only a local, not-yet-uploaded Blob. In that case
@@ -5483,7 +5481,7 @@ function RecipeCard({
                     fontSize: 12,
                     color: "rgba(35,60,0,0.4)",
                   }}>
-                    Anyone using the app can see this.
+                    {logPostPublicly ? "Shows in the feed. Off keeps it in your private history." : "Only you see this. Turn on to share it in the feed."}
                   </div>
                 </div>
               )}
@@ -5492,7 +5490,10 @@ function RecipeCard({
                   photo in pendingCookPhotoBlob (no event id exists yet to
                   upload against) and uploads it in handleSaveLog; an existing
                   cook (edit mode) uploads immediately against its real id.
-                  Fully separate from the recipe hero photo's state/UI above. */}
+                  Fully separate from the recipe hero photo's state/UI above.
+                  Markup mirrors LogGroupingCookSheet's photo section (dashed
+                  tile / inline 4:3 preview + Change/Remove) for visual parity;
+                  state and handlers below are unchanged. */}
               <>
                   <div style={{
                     fontFamily: "Inter, sans-serif",
@@ -5512,141 +5513,107 @@ function RecipeCard({
                     onChange={handleCookPhotoFileInputChange}
                     style={{ display: "none" }}
                   />
-                  <div style={{ marginBottom: 20 }}>
-                    {cookPhotoHasPhoto ? (
-                      <div style={{ position: "relative", display: "inline-block" }}>
+                  {cookPhotoHasPhoto ? (
+                    <div style={{ position: "relative", width: "100%", aspectRatio: "4 / 3", borderRadius: 18, overflow: "hidden", marginBottom: 8 }}>
+                      {cookPhotoPreviewUrl && (
+                        <img
+                          src={cookPhotoPreviewUrl}
+                          alt=""
+                          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                        />
+                      )}
+                      {(cookPhotoUploading || cookPhotoRemoving) && (
                         <div style={{
-                          position: "relative",
-                          width: 96,
-                          height: 96,
-                          borderRadius: 14,
-                          overflow: "hidden",
-                          background: "rgba(35,60,0,0.06)",
-                        }}>
-                          {cookPhotoPreviewUrl && (
-                            <img
-                              src={cookPhotoPreviewUrl}
-                              alt=""
-                              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                            />
-                          )}
-                          {(cookPhotoUploading || cookPhotoRemoving) && (
-                            <div style={{
-                              position: "absolute",
-                              inset: 0,
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              background: "rgba(35,60,0,0.35)",
-                            }}>
-                              <div style={{
-                                width: 14, height: 14,
-                                border: "1.5px solid rgba(254,231,192,0.4)",
-                                borderTopColor: "#FEE7C0",
-                                borderRadius: "50%",
-                                animation: "photoUploadSpin 0.8s linear infinite",
-                              }} />
-                            </div>
-                          )}
-                          <button
-                            onClick={handleCookCameraIconClick}
-                            aria-label="Cook photo options"
-                            style={{
-                              position: "absolute",
-                              top: 4,
-                              right: 4,
-                              width: 22,
-                              height: 22,
-                              borderRadius: "50%",
-                              background: "rgba(35,60,0,0.6)",
-                              border: "none",
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "center",
-                              cursor: "pointer",
-                              padding: 0,
-                            }}
-                          >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#FEE7C0" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
-                              <circle cx="12" cy="13" r="4" />
-                            </svg>
-                          </button>
-                        </div>
-                        {cookPhotoMenuOpen && (
-                          <>
-                            <div onClick={() => setCookPhotoMenuOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 95 }} />
-                            <div style={{
-                              position: "absolute",
-                              top: "calc(100% + 6px)",
-                              left: 0,
-                              background: "#FAF7F2",
-                              borderRadius: 12,
-                              border: "0.5px solid rgba(35,60,0,0.1)",
-                              boxShadow: "0 4px 16px rgba(0,0,0,0.15)",
-                              overflow: "hidden",
-                              zIndex: 96,
-                              minWidth: 150,
-                            }}>
-                              <button
-                                onClick={handleCookReplacePhoto}
-                                style={{
-                                  display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
-                                  background: "transparent", border: "none",
-                                  fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 500,
-                                  color: "#233C00", cursor: "pointer",
-                                }}
-                              >
-                                Replace photo
-                              </button>
-                              <button
-                                onClick={handleCookRemovePhotoRequest}
-                                style={{
-                                  display: "block", width: "100%", textAlign: "left", padding: "12px 16px",
-                                  background: "transparent", border: "none", borderTop: "0.5px solid rgba(35,60,0,0.08)",
-                                  fontFamily: "'Inter', sans-serif", fontSize: 14, fontWeight: 500,
-                                  color: "#B85C5C", cursor: "pointer",
-                                }}
-                              >
-                                Remove photo
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <button
-                        onClick={handleCookCameraIconClick}
-                        disabled={cookPhotoUploading}
-                        style={{
-                          display: "inline-flex",
+                          position: "absolute",
+                          inset: 0,
+                          display: "flex",
                           alignItems: "center",
-                          gap: 6,
-                          padding: "10px 14px",
-                          background: "rgba(35,60,0,0.05)",
-                          border: "1px solid rgba(35,60,0,0.12)",
-                          borderRadius: 10,
-                          fontFamily: "Inter, sans-serif",
-                          fontSize: 13,
-                          fontWeight: 500,
-                          color: "#233C00",
-                          cursor: cookPhotoUploading ? "not-allowed" : "pointer",
-                          opacity: cookPhotoUploading ? 0.6 : 1,
-                        }}
-                      >
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#233C00" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
-                          <circle cx="12" cy="13" r="4" />
-                        </svg>
-                        {cookPhotoUploading ? "Uploading…" : "Add photo"}
-                      </button>
-                    )}
-                    {cookPhotoError && (
-                      <div style={{ marginTop: 8, fontFamily: "Inter, sans-serif", fontSize: 12, color: "#B85C5C" }}>
-                        {cookPhotoError}
+                          justifyContent: "center",
+                          background: "rgba(35,60,0,0.35)",
+                        }}>
+                          <div style={{
+                            width: 18, height: 18,
+                            border: "1.5px solid rgba(254,231,192,0.4)",
+                            borderTopColor: "#FEE7C0",
+                            borderRadius: "50%",
+                            animation: "photoUploadSpin 0.8s linear infinite",
+                          }} />
+                        </div>
+                      )}
+                      <div style={{ position: "absolute", bottom: 10, right: 10, display: "flex", gap: 8 }}>
+                        <button
+                          onClick={handleCookRemovePhotoRequest}
+                          disabled={cookPhotoUploading || cookPhotoRemoving}
+                          style={{
+                            padding: "6px 14px",
+                            borderRadius: 999,
+                            background: "rgba(35,60,0,0.5)",
+                            border: "none",
+                            color: "#FAF7F2",
+                            fontFamily: "Inter, sans-serif",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            letterSpacing: "0.05em",
+                            textTransform: "uppercase",
+                            cursor: (cookPhotoUploading || cookPhotoRemoving) ? "not-allowed" : "pointer",
+                            opacity: (cookPhotoUploading || cookPhotoRemoving) ? 0.6 : 1,
+                          }}
+                        >
+                          Remove
+                        </button>
+                        <button
+                          onClick={handleCookReplacePhoto}
+                          disabled={cookPhotoUploading || cookPhotoRemoving}
+                          style={{
+                            padding: "6px 14px",
+                            borderRadius: 999,
+                            background: "#233C00",
+                            border: "none",
+                            color: "#FAF7F2",
+                            fontFamily: "Inter, sans-serif",
+                            fontSize: 11,
+                            fontWeight: 700,
+                            letterSpacing: "0.05em",
+                            textTransform: "uppercase",
+                            cursor: (cookPhotoUploading || cookPhotoRemoving) ? "not-allowed" : "pointer",
+                            opacity: (cookPhotoUploading || cookPhotoRemoving) ? 0.6 : 1,
+                          }}
+                        >
+                          {cookPhotoUploading ? "…" : "Change photo"}
+                        </button>
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleCookCameraIconClick}
+                      disabled={cookPhotoUploading}
+                      style={{
+                        width: "100%",
+                        padding: "28px 20px",
+                        borderRadius: 18,
+                        background: "transparent",
+                        border: "1.5px dashed rgba(35,60,0,0.22)",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        gap: 8,
+                        cursor: cookPhotoUploading ? "not-allowed" : "pointer",
+                        opacity: cookPhotoUploading ? 0.6 : 1,
+                        marginBottom: 8,
+                      }}
+                    >
+                      <IconCamera size={22} stroke={1.5} color="rgba(35,60,0,0.6)" />
+                      <span style={{ fontFamily: "'Fraunces', serif", fontStyle: "italic", fontSize: 13, color: "rgba(35,60,0,0.6)" }}>
+                        {cookPhotoUploading ? "Processing…" : "Add a photo"}
+                      </span>
+                    </button>
+                  )}
+                  {cookPhotoError && (
+                    <div style={{ marginBottom: 8, fontFamily: "Inter, sans-serif", fontSize: 12, color: "#B85C5C" }}>
+                      {cookPhotoError}
+                    </div>
+                  )}
+                  <div style={{ marginBottom: 12 }} />
                 </>
 
               {/* Date */}
@@ -6544,7 +6511,19 @@ function RecipeCard({
       )}
 
       <PhotoCropOverlay file={cropFile} onCancel={handleCropCancel} onConfirm={handleCropConfirm} />
-      <PhotoCropOverlay file={cookCropFile} onCancel={handleCookCropCancel} onConfirm={handleCookCropConfirm} />
+      {/* Portaled to document.body, matching LogGroupingCookSheet.tsx:345-349 —
+          this sheet's own backdrop is a higher z-index (80) than
+          PhotoCropOverlay's internal 60, so an inline render here would be
+          invisible and unclickable behind it. The wrapper's own z-index (not
+          PhotoCropOverlay's internal 60) is what puts it on top; the opaque
+          background gives it a full-viewport backing since the overlay's own
+          `bottom: 64` leaves a gap otherwise. */}
+      {cookCropFile && createPortal(
+        <div style={{ position: "fixed", inset: 0, zIndex: 500, background: "#FAF7F2" }}>
+          <PhotoCropOverlay file={cookCropFile} onCancel={handleCookCropCancel} onConfirm={handleCookCropConfirm} />
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
