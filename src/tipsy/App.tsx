@@ -37,6 +37,7 @@ import {
   IconLink,
   IconCheck,
   IconCamera,
+  IconX,
 } from "@tabler/icons-react";
 import { selectDailyChips, getRecentlyShownChipIds, recordShownChipIds } from "./chips";
 import { ChatBubble, TypingBubble, CookInputBar } from "./ChatUI";
@@ -5375,9 +5376,32 @@ function RecipeCard({
                 maxHeight: "85vh",
                 display: "flex",
                 flexDirection: "column",
+                position: "relative",
                 animation: "tipsy-slideup 0.32s cubic-bezier(0.32, 0.72, 0, 1)",
               }}
             >
+              <button
+                onClick={closeLogSheet}
+                aria-label="Close"
+                style={{
+                  position: "absolute",
+                  top: 14,
+                  right: 16,
+                  width: 32,
+                  height: 32,
+                  minWidth: 32,
+                  borderRadius: "50%",
+                  background: "rgba(35,60,0,0.06)",
+                  border: "none",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                  zIndex: 1,
+                }}
+              >
+                <IconX size={16} stroke={1.75} color="rgba(35,60,0,0.6)" />
+              </button>
               {/* Scrollable content */}
               <div style={{ overflowY: "auto", minHeight: 0, flex: "1 1 auto", padding: "16px 20px 0" }}>
               {/* Handle */}
