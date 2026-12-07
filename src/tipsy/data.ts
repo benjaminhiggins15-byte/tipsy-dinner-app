@@ -11,6 +11,7 @@ import {
   getAccessToken,
   todayLocalDateString,
 } from './data/shared';
+import { generateGradientFromUUID } from './data/categories';
 
 export type { StructuredAllergies };
 export {
@@ -38,129 +39,24 @@ export {
   type AlcoholOkConditionalWriter,
   saveDrinkPreference,
 } from './data/drinks';
-
-export type SlicePickDetail = {
-  id: string;
-  title: string;
-  cuisine: string;
-  effort: string;
-  description: string;
-  reason: string;
-};
-
-export type ComputeSliceResult = {
-  slice?: {
-    id: string;
-    user_id: string;
-    slice_date: string;
-    recipe_ids: string[];
-    selection_reason: string | null;
-    status: string;
-    created_at: string;
-    pick_details?: SlicePickDetail[] | null;
-  } | null;
-  computed: boolean;
-  fallback?: boolean;
-  relaxed?: boolean;
-  picks_with_reasons?: { id: string; title: string; reason: string }[];
-  error?: string;
-};
-
-// Layer 3 assignment runtime trigger. Same fail-quiet discipline as
-// generateTasteProfile/enrichGroceryItems above: never throws, on any
-// failure logs and returns null so the caller (a mount effect) never blocks
-// or breaks on this. Unlike ai-chat's anonymous calls, this hits an
-// authenticated Edge Function (compute-slice) that derives identity from the
-// caller's own session JWT — so the real access token is sent, not the anon key.
-export async function computeMySlice(): Promise<ComputeSliceResult | null> {
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const accessToken = session?.access_token;
-    if (!accessToken) return null;
-
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    if (!supabaseUrl) throw new Error('Supabase URL not found');
-
-    const response = await fetch(`${supabaseUrl}/functions/v1/compute-slice`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ local_date: localDateString() }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`compute-slice error: ${errorText}`);
-    }
-
-    return await response.json();
-  } catch (error) {
-    console.error('computeMySlice failed:', error);
-    return null;
-  }
-}
-
-// In-flight dedupe for computeMySlice, keyed on userId + local date. A Home
-// remount firing the mount effect again while the first call is still
-// in-flight (e.g. a quick tab-away-and-back) joins the same promise instead
-// of issuing a second network request / second compute-slice invocation. The
-// entry is removed the moment the promise settles, so this is NOT a
-// same-day cache — a later Home open after the first call has finished goes
-// straight back to the server, which still applies its own freshness/
-// gate_fingerprint check. That's deliberate: a legitimate rebuild after a
-// profile/allergy change must keep working exactly as it does today.
-const inFlightSliceComputes = new Map<string, Promise<ComputeSliceResult | null>>();
-
-export function computeMySliceDeduped(userId: string): Promise<ComputeSliceResult | null> {
-  const key = `${userId}-${localDateString()}`;
-  const existing = inFlightSliceComputes.get(key);
-  if (existing) return existing;
-
-  const promise = computeMySlice().finally(() => {
-    inFlightSliceComputes.delete(key);
-  });
-  inFlightSliceComputes.set(key, promise);
-  return promise;
-}
-
-// Pool-recipe shape returned by get_suggested_recipe (security-definer,
-// membership-gated against the caller's own user_recipe_slices — see
-// supabase/migrations/20260823000001_get_suggested_recipe.sql). Ingredients
-// are already {name, qty} and steps are already normalizeStep-compatible, so
-// no reshaping is needed before treating this like a SavedRecipe for saving.
-export type SuggestedRecipeDetail = {
-  id: string;
-  title: string;
-  description: string | null;
-  cuisine: string | null;
-  effort: string | null;
-  cook_time: number | null;
-  serves: number | null;
-  ingredients: { name: string; qty: string }[];
-  steps: RecipeStep[];
-  is_vegetarian: boolean | null;
-  is_vegan: boolean | null;
-  is_gluten_free: boolean | null;
-  is_dairy_free: boolean | null;
-  contains_pork: boolean | null;
-  contains_shellfish: boolean | null;
-  contains_nuts: boolean | null;
-};
-
-// Wraps the get_suggested_recipe security-definer RPC — same
-// fail-quiet/null-on-error discipline as searchProfiles/getMyConnections.
-export async function getSuggestedRecipeDetail(recipeId: string): Promise<SuggestedRecipeDetail | null> {
-  try {
-    const { data, error } = await supabase.rpc('get_suggested_recipe', { p_recipe_id: recipeId });
-    if (error) throw error;
-    return data?.[0] ?? null;
-  } catch (error) {
-    console.error('Error loading suggested recipe:', error);
-    return null;
-  }
-}
+export {
+  type SlicePickDetail,
+  type ComputeSliceResult,
+  computeMySlice,
+  computeMySliceDeduped,
+  type SuggestedRecipeDetail,
+  getSuggestedRecipeDetail,
+} from './data/slice';
+export {
+  categories,
+  type CustomCategory,
+  loadCustomCategories,
+  saveCustomCategory,
+  deleteCustomCategory,
+  updateCustomCategory,
+  findCustomCategory,
+  getAllCategories,
+} from './data/categories';
 
 export type Recipe = {
   title: string;
@@ -179,181 +75,6 @@ export type Recipe = {
   created_at?: string;
   inspired_by_name?: string | null;
 };
-
-// Gradient palette for categories
-const GRADIENT_PALETTE = [
-  "linear-gradient(135deg, #C17F4A 0%, #8B4513 100%)",
-  "linear-gradient(135deg, #5B8FA8 0%, #2C5F7F 100%)",
-  "linear-gradient(135deg, #7AAF8A 0%, #4A7A5A 100%)",
-  "linear-gradient(135deg, #C4A84A 0%, #8B6914 100%)",
-  "linear-gradient(135deg, #A0785A 0%, #6B4A2A 100%)",
-  "linear-gradient(135deg, #C4A882 0%, #8B7355 100%)",
-  "linear-gradient(135deg, #D4844A 0%, #A0522D 100%)",
-  "linear-gradient(135deg, #E8C97A 0%, #B8942A 100%)",
-];
-
-// Export gradient palette as categories for NewCategory component compatibility
-export const categories = GRADIENT_PALETTE.map((gradient, index) => ({
-  key: `gradient-${index}`,
-  label: `Gradient ${index + 1}`,
-  gradient,
-}));
-
-export type CustomCategory = { key: string; label: string; gradient: string };
-
-// Generate consistent gradient from UUID
-function generateGradientFromUUID(uuid: string): string {
-  let hash = 0;
-  for (let i = 0; i < Math.min(uuid.length, 8); i++) {
-    hash += uuid.charCodeAt(i);
-  }
-  return GRADIENT_PALETTE[hash % GRADIENT_PALETTE.length];
-}
-
-export async function loadCustomCategories(): Promise<CustomCategory[]> {
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    return [];
-  }
-
-  try {
-    const { data: categories, error } = await supabase
-      .from('categories')
-      .select('id, name')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true });
-
-    if (error) throw error;
-
-    return (categories || []).map((cat) => ({
-      key: cat.id,
-      label: cat.name,
-      gradient: generateGradientFromUUID(cat.id),
-    }));
-  } catch (error) {
-    console.error('Error loading categories:', error);
-    return [];
-  }
-}
-
-export async function saveCustomCategory(name: string, gradient: string): Promise<CustomCategory> {
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    throw new Error('Cannot save category: no user session');
-  }
-
-  try {
-    const { data: category, error } = await supabase
-      .from('categories')
-      .insert({
-        user_id: userId,
-        name: name,
-      })
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    return {
-      key: category.id,
-      label: category.name,
-      gradient: generateGradientFromUUID(category.id),
-    };
-  } catch (error) {
-    console.error('Error saving category:', error);
-    throw error;
-  }
-}
-
-export async function deleteCustomCategory(key: string): Promise<void> {
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    console.error('Cannot delete category: no user session');
-    return;
-  }
-
-  try {
-    // First delete all recipe_categories join rows for this category
-    const { error: joinError } = await supabase
-      .from('recipe_categories')
-      .delete()
-      .eq('category_id', key)
-      .eq('user_id', userId);
-
-    if (joinError) throw joinError;
-
-    // Then delete the category itself
-    const { error } = await supabase
-      .from('categories')
-      .delete()
-      .eq('id', key)
-      .eq('user_id', userId);
-
-    if (error) throw error;
-  } catch (error) {
-    console.error('Error deleting category:', error);
-  }
-}
-
-export async function updateCustomCategory(key: string, name: string, gradient: string): Promise<boolean> {
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    console.error('Cannot update category: no user session');
-    return false;
-  }
-
-  try {
-    const { data, error } = await supabase
-      .from('categories')
-      .update({ name })
-      .eq('id', key)
-      .eq('user_id', userId)
-      .select('id');
-
-    if (error) throw error;
-
-    if (!data || data.length === 0) {
-      console.error('Update category matched 0 rows (id/user_id mismatch or already deleted):', key);
-      return false;
-    }
-
-    return true;
-  } catch (error) {
-    console.error('Error updating category:', error);
-    return false;
-  }
-}
-
-export async function findCustomCategory(key: string): Promise<CustomCategory | null> {
-  const userId = await getCurrentUserId();
-  if (!userId) {
-    return null;
-  }
-
-  try {
-    const { data: category, error } = await supabase
-      .from('categories')
-      .select('id, name')
-      .eq('id', key)
-      .eq('user_id', userId)
-      .single();
-
-    if (error) throw error;
-
-    return {
-      key: category.id,
-      label: category.name,
-      gradient: generateGradientFromUUID(category.id),
-    };
-  } catch (error) {
-    console.error('Error finding category:', error);
-    return null;
-  }
-}
-
-export async function getAllCategories(): Promise<{ key: string; label: string; gradient: string }[]> {
-  return await loadCustomCategories();
-}
 
 export async function getRecipesForCategory(key: string, label: string): Promise<Recipe[]> {
   return await getSavedRecipesForCategory(key, label);
