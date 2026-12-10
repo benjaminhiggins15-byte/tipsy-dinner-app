@@ -17,7 +17,7 @@
 //
 // Run with: bun run src/tipsy/big9BuildChatHardening.test.ts
 
-import { scanRecipeDraftForBig9 } from "./App";
+import { scanRecipeDraftForBig9 } from "./aiPrompt";
 import { effectiveAllergensForScan, type StructuredAllergies, type Big9Hit } from "./allergyMap";
 
 let pass = 0;
