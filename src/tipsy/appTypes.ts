@@ -5,7 +5,7 @@
 // Home.tsx's switchToTab prop type — all must change together.
 
 import { type RecipeDraft } from "./aiPrompt";
-import { type Recipe, type PendingReceivedRecipe, type SuggestedRecipeDetail, type DiscoveredRecipe } from "./data";
+import { type Recipe, type PendingReceivedRecipe, type SuggestedRecipeDetail, type DiscoveredRecipe, type StructuredAllergies } from "./data";
 
 export type Screen =
   | { name: "cook"; newCategory?: { key: string; label: string }; draft?: RecipeDraft; resetKey?: number }
@@ -51,3 +51,19 @@ export type Screen =
   | { name: "newcategoryfordishmenupost"; postId: string };
 
 export type TabId = "build" | "recipes" | "grocery" | "feed" | "home";
+
+export type ProfileType = {
+  id: string;
+  palate: string;
+  inspiration: string;
+  constraints: string;
+  display_name: string;
+  handle: string;
+  onboarding_complete: boolean;
+  taste_profile: string | null;
+  allergies: StructuredAllergies | null;
+  share_show_name: boolean;
+  wants_pairings: boolean | null;
+  drink_preference: string | null;
+  alcohol_ok: boolean | null;
+};
