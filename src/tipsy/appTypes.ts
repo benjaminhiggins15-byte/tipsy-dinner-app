@@ -67,3 +67,14 @@ export type ProfileType = {
   drink_preference: string | null;
   alcohol_ok: boolean | null;
 };
+
+export type BuildMessage = {
+  id: number;
+  role: "user" | "ai";
+  text: string;
+};
+
+export type ConversationMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
