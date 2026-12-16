@@ -5,7 +5,7 @@ what-shipped-when live in the current-state doc — do NOT duplicate them here.
 Per-screen visual spec: DESIGN_SPEC.md. Dishes & Menus detail:
 docs/features/dishes-and-menus.md.
 
-Last updated: November 2026
+Last updated: December 2026 (post data.ts/App.tsx split, main `71b8cae`)
 
 ---
 
@@ -18,6 +18,38 @@ cook, cooking for two and for crowds.
 
 ---
 
+## Code Map
+
+Feature → files (FEATURE_SPECS.md pointer, when the feature name isn't already one):
+
+- Home/Nav & tabs: App.tsx (root), appTypes.ts, BottomTabBar.tsx, renderScreen.tsx, ScreenStage.tsx, Home.tsx
+- Recipes & categories: Categories.tsx, Recipes.tsx, AllRecipes.tsx, RecipeCard.tsx, data/recipes.ts, data/categories.ts — Update vs Save-as-New
+- Cook/AI builder + allergy gate: Cook.tsx, aiPrompt.ts, allergyMap.ts, data/constraints.ts — Allergy Gate Consolidation
+- Chat shell/voice: ChatUI.tsx, useVoiceRecording.ts — Voice Input
+- Recipe photos: image.ts, PhotoCropOverlay.tsx, data/recipes.ts
+- Sharing/sends: data/sharing.ts, data/sends.ts, SharedRecipeView.tsx, routes/r.$token.tsx — Account-to-Account Sharing
+- Grocery: GroceryList.tsx, data/grocery.ts, data/grocery-sharing.ts
+- Dishes & Menus: ChooseDishOrMenu.tsx, DishScreen.tsx, MenuScreen.tsx, DishesMenusList.tsx, PlanDetail.tsx, LogGroupingCookSheet.tsx, data/groupings.ts — docs/features/dishes-and-menus.md
+- Feed & cook posts: CookFeed.tsx, data/feed.ts, data/cooks.ts
+- Profile/handles/account: Profile.tsx, data/profile.ts, data/handles.ts — Account Identity
+- Onboarding: Onboarding.tsx, constraintsConfirmation.ts, drinksYesNo.ts, data/profile.ts
+- Pairings: pairingsGeneration.ts, pairingsSafety.ts, pairingsTimeout.ts, data/drinks.ts
+- Suggested recipes: chips.ts, cuisineLabels.ts, effortLabels.ts, data/slice.ts, scripts/matrix-pipeline.mjs — Suggested Recipes Layer 1-4
+- Auth: SignUp.tsx, SignIn.tsx, AuthFlow.tsx, GoogleButton.tsx, VerifyCodeScreen.tsx
+- Shared sheets/UI: BottomSheet.tsx, smallUi.tsx, appStyles.ts
+- Data barrel/shared: data.ts, data/shared.ts, data/types.ts, data/backfill.ts, data/migrations.ts
+- Add-your-own/save: AddYourOwn.tsx, SaveRecipeFlow.tsx, NewCategory.tsx
+- Build preview: ExpandedRecipeOverlay.tsx
+
+**New code:** data → matching `data/<module>.ts` + named re-export in `data.ts` (no
+`export *`, no `data/index.ts`, `data/` never imports `../data`); screens → own file
+in `src/tipsy/` + a `Screen` variant in `appTypes.ts` + a case in `renderScreen.tsx`;
+shared types → `appTypes.ts`. New files never import `./App`.
+
+Session summaries named in file headers (e.g. `claude/Nav_Rework_Session_Summary.md`) don't exist in-repo — founder's claude.ai project only.
+
+---
+
 ## Load-Bearing Contracts
 
 One line per invariant. Full detail is stated in full exactly once, at the
@@ -27,7 +59,7 @@ pointer named — do not duplicate it here.
 - **`sourceId`/`sourceTitle` always move together** — set, carried, cleared, and re-anchored together; never independently. Full detail: Update vs Save-as-New in FEATURE_SPECS.md.
 - **Anchor severs on title mismatch** — case-insensitive, trimmed, exact-match only; deliberately biased toward severing, not fuzzy matching. Full detail: Update vs Save-as-New in FEATURE_SPECS.md.
 - **`CropRect` is fractional (0–1), not absolute pixels** — never convert it to absolute pixel coordinates. Full detail: Recipe Photos in FEATURE_SPECS.md.
-- **Photo path separation** — live photo `{userId}/{recipeId}.jpg` vs. share copy `{userId}/share-{token}.jpg`; no mutating function may ever construct a `share-`-prefixed filename. Full detail: Recipe Photos in FEATURE_SPECS.md.
+- **Photo path separation** — live photo `{userId}/{recipeId}.jpg` vs. share copy `{userId}/share-{token}.jpg`; no mutating function may construct a `share-`-prefixed filename. Full detail: Recipe Photos in FEATURE_SPECS.md.
 - **`photo_version` is a persisted cache-buster** — never replace with a render-time value like `Date.now()`. Full detail: Recipe Photos in FEATURE_SPECS.md.
 - **Cook History reads from local `cookEvents` state**, not the `recipe` prop — otherwise live updates regress to stale data. Full detail: Cook History in FEATURE_SPECS.md.
 - **Public bucket ≠ SDK access permitted** — a public CDN fetch bypasses RLS; the storage SDK always enforces it regardless of the bucket's public flag. Full detail: Recipe Photos in FEATURE_SPECS.md.
@@ -36,49 +68,39 @@ pointer named — do not duplicate it here.
 - **`paddingBottom: 64` is hard-coded nav-bar clearance** — any new full-height bottom sheet must use `position: fixed; bottom: 64`, not `absolute; inset: 0`. Full detail: Architecture / SSR in CLAUDE.md (below).
 - **Decode a downscaled preview for display, not the raw file** — `createImageBitmap({ resizeWidth: 1200 })`; a raw-file decode cost ~4.9s. Full detail: Recipe Photos in FEATURE_SPECS.md.
 - **Tailwind Preflight's `img { max-width: 100% }` clamps rendered width** — fix with inline `maxWidth: "none"` on that element only. Full detail: Recipe Photos in FEATURE_SPECS.md.
-- **Public share route is snapshot-first with a live fallback, and must stay chrome-free.** Full detail: Architecture / SSR in CLAUDE.md (below).
+- **Public share route is snapshot-first with a live fallback, and must stay chrome-free.** Full detail: Architecture/SSR in CLAUDE.md (below).
 - **Ingredients are free-text strings, not structured `{amount, unit}`** — the AI normalizes on demand where structure is needed. Full detail: Data Layer in CLAUDE.md (below).
 - **`clearRecipeCache` always drops `'__all__'`** — the View-all cache entry is invalidated on every mutation alongside the per-category key; never wire all-view invalidation at call sites. Full detail: View All Recipes in FEATURE_SPECS.md.
-- **`buildSystemPrompt()` conversational-prompt behaviors are settled and hard-won** — culinary posture, cuisine-direction discovery, and no-superlatives voice. Reword only deliberately; treat like the Session-3 formatting house style. Full detail: Conversational System Prompt — Elevation & Discovery in FEATURE_SPECS.md.
-- **Handle uniqueness is a hard DB-level guarantee, not app-enforced** — case-insensitive via the `profiles_handle_lower_idx` unique index on `lower(handle)`. Full detail: Account Identity in FEATURE_SPECS.md.
-- **`display_name` is the single source of truth for a user's name; handles are derived silently, never prompted** — there is no handle-capture screen anywhere in the app. Full detail: Account Identity in FEATURE_SPECS.md.
+- **`buildSystemPrompt()` conversational-prompt behaviors are settled and hard-won** — culinary posture, cuisine-direction discovery, no-superlatives voice. Reword only deliberately, like the Session-3 formatting house style. Full detail: Conversational System Prompt — Elevation & Discovery in FEATURE_SPECS.md.
+- **Handle uniqueness is a hard DB-level guarantee, not app-enforced** — case-insensitive via the `profiles_handle_lower_idx` unique index on `lower(handle)`. `display_name` is the single source of truth for a user's name; handles are derived silently, never prompted — there is no handle-capture screen anywhere in the app. Full detail: Account Identity in FEATURE_SPECS.md.
 - **The `profileInitialized` gate is shared infrastructure** — identity/signup logic (display_name backfill, silent handle derivation) is wired inside this existing gated block, not a second listener; do not disturb it when touching either. Full detail: Authentication in CLAUDE.md (below).
-- **`recipe_sends` is two-party with a status-only-update trigger** — a `BEFORE UPDATE` trigger (not RLS — Postgres RLS can't restrict which columns change) rejects any recipient write that touches the snapshot, `sender_id`, `recipient_id`, `photo_url`, or `note`; verified by violation testing. Full detail: Account-to-Account Sharing — Build 2 in FEATURE_SPECS.md.
+- **`recipe_sends` is two-party with a status-only-update trigger** — a `BEFORE UPDATE` trigger (not RLS, which can't restrict which columns change) rejects any recipient write touching the snapshot, `sender_id`, `recipient_id`, `photo_url`, or `note`; verified by violation testing. Full detail: Account-to-Account Sharing — Build 2 in FEATURE_SPECS.md.
 - **`connections`/`notifications` have no client INSERT policy — deny-all by design** — rows must be created through a trusted server-side path at send/save time, never a direct client insert. Full detail: Account-to-Account Sharing — Build 2 in FEATURE_SPECS.md.
-- **`send_recipe_to_friend` is the trusted write path for sends** — a `SECURITY DEFINER` Postgres function is the ONLY way `recipe_sends`/`notifications` rows get created for a send; it bypasses RLS on write, so its own internal guards ARE the security boundary. Do NOT add a client-side insert path to these tables; do NOT weaken the in-function guards. Full detail: Account-to-Account Sharing — Build 3 in FEATURE_SPECS.md.
-- **`send-{token}.jpg` is a THIRD immutable photo path case**, alongside live `{recipeId}.jpg` and share `share-{token}.jpg` above — keyed on a client-minted token resolved BEFORE the RPC call (the sender has no UPDATE policy on `recipe_sends` and the row's `photo_url` is trigger-immutable, so post-insert photo attachment is impossible by design). No existing function may construct a `send-` prefix. Full detail: Account-to-Account Sharing — Build 3 in FEATURE_SPECS.md.
-- **Saving a received recipe is a THREE-ACTOR sequence** — client `saveRecipe` → SQL `finish_received_recipe_save` → service-role `copy-received-recipe-photo` Edge Function, in that fixed order, deliberately NOT atomic across DB+storage. Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
-- **`copy-received-recipe-photo` is the app's FIRST service-role Edge Function** — authorize-with-caller, act-with-admin; the pattern for all future service-role functions. Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
-- **`recipe_sends.saved_recipe_id` is settable exactly once** (null → a recipient-owned recipe id, never reassignable) — service role bypasses RLS but NOT triggers, so this holds even for the elevated photo-copy actor. Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
-- **`finish_received_recipe_save` (`SECURITY DEFINER`) is the only path that stamps `inspired_by`, forms the connection, sets `saved_recipe_id`, and flips status** — atomically, row-locked against a concurrent double-finish; connection ordering uses canonical `LEAST`/`GREATEST` of the two profile ids (the table's UNIQUE constraint alone would NOT catch a reversed-pair duplicate without this). Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
-- **`profiles` stays owner-only SELECT — `search_profiles`/`get_my_connections` are the ONLY way an authenticated user reads another user's profile data** (both `SECURITY DEFINER`, `authenticated`-only, both returning only `{id, display_name, handle}`, never a full row). Full detail: Account-to-Account Sharing — Send UI in FEATURE_SPECS.md.
-- **`get_sender_names` is the ONLY sanctioned `sender_id`→display-name lookup.** Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md.
-- **The receive/save path is three steps in fixed order** — `saveReceivedRecipe` → `finish_received_recipe_save` → `copy-received-recipe-photo` (soft-fail). Callers must invalidate the cache via `clearRecipeCache` directly, not `finishSaveRecipe`'s inline clear. Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md.
-- **`connections` is first-class, canonical, and deduped** — one row per pair regardless of which side saved or how many times; this is the seed a future social feed reads from. Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md.
-- **The received recipe view must visually MATCH `RecipeCard`, but as a sibling, never fused into it** — built by hand-matching presentation, not by sharing the component (`RecipeCard` is itself a known-trouble file). Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md.
-- **The received-recipe shelf relocated off Home to a Recipes-tab pill; Home keeps only a small dark-green summary card, deliberately distinct from the (now live) suggestions carousel.** Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md; visual spec in DESIGN_SPEC.md's Home and Recipes — Categories sections.
-- **`get_suggested_recipe` is the ONLY client read path into deny-all `suggested_recipe_pool`** — scoped to any slice ever assigned to the caller (not date-scoped), grants explicitly revoked from `anon` (Postgres's default-privilege grant-to-anon gap bites here). Full detail: Suggested Recipes — Layer 4 (suggestions carousel) in FEATURE_SPECS.md.
-- **Suggestion saves are deliberately connection-free** — plain `saveRecipe('ai', categoryId)`, never `saveReceivedRecipe`; no `inspired_by`, no connection, no notification. Full detail: Suggested Recipes — Layer 4 (suggestions carousel) in FEATURE_SPECS.md.
+- **`send_recipe_to_friend` is the trusted write path for sends** — a `SECURITY DEFINER` Postgres function, the ONLY way `recipe_sends`/`notifications` rows get created for a send; it bypasses RLS on write, so its internal guards ARE the security boundary. Never add a client-side insert path to these tables or weaken the in-function guards. Full detail: Account-to-Account Sharing — Build 3 in FEATURE_SPECS.md.
+- **`send-{token}.jpg` is a THIRD immutable photo path case**, alongside live `{recipeId}.jpg` and share `share-{token}.jpg` above — keyed on a client-minted token resolved BEFORE the RPC call (the sender has no UPDATE policy on `recipe_sends` and `photo_url` is trigger-immutable, so post-insert attachment is impossible by design). No function may construct a `send-` prefix. Full detail: Account-to-Account Sharing — Build 3 in FEATURE_SPECS.md.
+- **Saving a received recipe is a THREE-ACTOR sequence** — client `saveRecipe` → SQL `finish_received_recipe_save` → service-role `copy-received-recipe-photo` Edge Function, in that fixed order, deliberately NOT atomic across DB+storage. `copy-received-recipe-photo` is the app's FIRST service-role Edge Function (authorize-with-caller, act-with-admin — the pattern for all future service-role functions). Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
+- **`finish_received_recipe_save` (`SECURITY DEFINER`) is the only path that stamps `inspired_by`, forms the connection, sets `saved_recipe_id` (settable exactly once: null → a recipient-owned id, never reassignable — service role bypasses RLS but NOT triggers, so this holds even for the elevated photo-copy actor), and flips status** — atomically, row-locked against a concurrent double-finish; connection ordering uses canonical `LEAST`/`GREATEST` of the two profile ids (the UNIQUE constraint alone would NOT catch a reversed-pair duplicate without this). Full detail: Account-to-Account Sharing — Build 4 (Session a) in FEATURE_SPECS.md.
+- **`profiles` stays owner-only SELECT — `search_profiles`/`get_my_connections` are the ONLY way an authenticated user reads another's profile data** (both `SECURITY DEFINER`, `authenticated`-only, returning only `{id, display_name, handle}`, never a full row). Full detail: Account-to-Account Sharing — Send UI in FEATURE_SPECS.md.
+- **`get_sender_names` is the ONLY sanctioned `sender_id`→display-name lookup.** The receive/save path is three steps in fixed order — `saveReceivedRecipe` → `finish_received_recipe_save` → `copy-received-recipe-photo` (soft-fail); callers must invalidate the cache via `clearRecipeCache` directly, not `finishSaveRecipe`'s inline clear. `connections` is first-class, canonical, and deduped — one row per pair regardless of which side saved or how many times; this is the seed a future social feed reads from. The received recipe view must visually MATCH `RecipeCard`, but as a sibling, never fused into it — built by hand-matching presentation, not by sharing the component (`RecipeCard` is itself a known-trouble file). Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md.
+- **The received-recipe shelf relocated off Home to a Recipes-tab pill; Home keeps only a small dark-green summary card, distinct from the (now live) suggestions carousel.** Full detail: Account-to-Account Sharing — Receiving in FEATURE_SPECS.md; visual spec in DESIGN_SPEC.md Home/Recipes sections.
+- **`get_suggested_recipe` is the ONLY client read path into deny-all `suggested_recipe_pool`** — scoped to any slice ever assigned to the caller (not date-scoped), grants explicitly revoked from `anon` (Postgres's default-privilege grant-to-anon gap bites here). Suggestion saves are deliberately connection-free — plain `saveRecipe('ai', categoryId)`, never `saveReceivedRecipe`; no `inspired_by`, no connection, no notification. Full detail: Suggested Recipes — Layer 4 (suggestions carousel) in FEATURE_SPECS.md.
 - **Occasion-window timing is DUPLICATED, not shared, and expires** — `chips.ts`'s tentpole timing is copied (not imported) into `compute-slice`; edit both. Thanksgiving/Super Bowl floating dates expire after 2027 — extend in both places before then. Full detail: Occasion-Aware Suggestions in FEATURE_SPECS.md.
-- **`matrix-pipeline.mjs`'s existing-rows fetch MUST stay paginated** — do not remove it; above 1,000 pool rows the additive shortfall count silently breaks without it. Full detail: Suggested Recipes Pool — Layer 1 in FEATURE_SPECS.md.
-- **Accepted dietary-checker flags (swap-policy + false-cognate rows) are DESIGNED to re-flag on every `--recheck-only` run** — do not "re-fix" a re-flagged row without first checking it isn't already a known accepted case. Full detail: Suggested Recipes Pool — Layer 1 in FEATURE_SPECS.md.
-- **The dietary swap policy depends on the full ingredient line surviving display** — never truncate/summarize an ingredient string in a way that could drop an "or `<alternative>`" clause; that clause is the compliance proof. Full detail: Suggested Recipes Pool — Layer 1 in FEATURE_SPECS.md.
-- **Onboarding's chat script writes `profiles` via the exact same setters as the old three-textbox flow, and gates the `generateTasteProfile` handoff on a real DB poll bounded by a single tunable ceiling** — never let it hang, and know `compute-slice`'s existing-slice short-circuit means a ceiling-timeout slice sticks for the rest of that day. Full detail: Onboarding — Conversational Flow in FEATURE_SPECS.md.
+- **`matrix-pipeline.mjs`'s existing-rows fetch MUST stay paginated** — do not remove it; above 1,000 pool rows the additive shortfall count silently breaks without it. Accepted dietary-checker flags (swap-policy + false-cognate rows) are DESIGNED to re-flag on every `--recheck-only` run — do not "re-fix" a re-flagged row without first checking it isn't already a known accepted case. The dietary swap policy depends on the full ingredient line surviving display — never truncate/summarize an ingredient string in a way that could drop an "or `<alternative>`" clause; that clause is the compliance proof. Full detail: Suggested Recipes Pool — Layer 1 in FEATURE_SPECS.md.
+- **Onboarding's chat script writes `profiles` via the same setters as the old three-textbox flow, and gates the `generateTasteProfile` handoff on a real DB poll bounded by one tunable ceiling** — never let it hang; `compute-slice`'s existing-slice short-circuit means a ceiling-timeout slice sticks for the rest of that day. Full detail: Onboarding — Conversational Flow in FEATURE_SPECS.md.
 - **`profiles.allergies` structured Big-9 gate takes merge priority over the unchanged prose-based `deriveDietaryGates`, with a deterministic backstop for `unparsed:true` records** — fail-closed pool columns, suggested-recipes-only enforcement; `NULL` now also fails closed (`compute-slice` v8). Full detail: Structured Hard-Allergy Capture & Gate in FEATURE_SPECS.md.
-- **A cached or fallback `user_recipe_slices` row is only served if its stored `gate_fingerprint` matches a freshly-computed one for the user's CURRENT `allergies`/`taste_profile`** — a mismatch forces a recompute (or no slice) instead of serving stale gates; `created_at` on that table is NOT recompute evidence (no `updated_at` column — it reflects the first insert for that `slice_date`, not the latest write). Full detail: Gate Fingerprint, Profile Allergy UI & Deterministic Confirmation in FEATURE_SPECS.md.
-- **Build/cook-chat is separately hardened against hard allergens** — a prompt-level salience layer plus a deterministic `scanRecipeDraftForBig9` backstop (title+description+ingredients+step text) at the parse choke-point, bounded 3-attempt regenerate, null-profile fail-closed to all-nine. Full detail: Build/Cook-Chat Allergy Hardening in FEATURE_SPECS.md.
-- **`compute-slice` Stage 2's narrowed-to-60 + 6-field-slimmed AI payload is a cost-down change with zero safety surface** — narrowing is a strict subset of the already Stage-1-gated candidate set (cannot introduce an ungated candidate), and dropping the 9 dietary boolean columns from what the AI sees changes nothing enforcement-wise, since the AI was never the enforcement layer for them — Stage-1 SQL + `validIds` filtering still do all real gating. Never re-add the booleans to this payload "for the AI to check." Full detail: Suggested Recipes — Layer 3 (assignment runtime) in FEATURE_SPECS.md.
-- **A recipe with no `recipe_categories` row is invisible in every library view** — `getSavedRecipesAll`/`getSavedRecipesForCategory` inner-join it; every save path MUST assign a category (new accounts start with zero). Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
-- **Build's recipe preview is the shared component `ExpandedRecipeOverlay.tsx`** — reused as-is (Build-preserving optional-prop defaults) across Build, the Discovered-tile preview, and the logged-out share preview; extend it, don't re-style a new one. Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
+- **A cached/fallback `user_recipe_slices` row is only served if its `gate_fingerprint` matches a freshly-computed one for the user's CURRENT `allergies`/`taste_profile`** — a mismatch forces a recompute (or no slice); `created_at` is NOT recompute evidence (no `updated_at` column — reflects first insert, not latest write). Full detail: Gate Fingerprint, Profile Allergy UI & Deterministic Confirmation in FEATURE_SPECS.md.
+- **Build/cook-chat is separately hardened against hard allergens** — a prompt-level salience layer plus a deterministic `scanRecipeDraftForBig9` backstop (title+description+ingredients+steps) at the parse choke-point, bounded 3-attempt regenerate, null-profile fail-closed to all-nine. Full detail: Build/Cook-Chat Allergy Hardening in FEATURE_SPECS.md.
+- **`compute-slice` Stage 2's narrowed-to-60 + 6-field-slimmed AI payload is a cost-down change with zero safety surface** — narrowing is a strict subset of the already Stage-1-gated candidate set, and dropping the 9 dietary boolean columns changes nothing enforcement-wise, since the AI was never the enforcement layer — Stage-1 SQL + `validIds` filtering still do all real gating. Never re-add the booleans "for the AI to check." Full detail: Suggested Recipes — Layer 3 (assignment runtime) in FEATURE_SPECS.md.
+- **A recipe with no `recipe_categories` row is invisible in every library view** — `getSavedRecipesAll`/`getSavedRecipesForCategory` inner-join it; every save path MUST assign a category (new accounts start with zero). Build's recipe preview is the shared component `ExpandedRecipeOverlay.tsx` — reused as-is (Build-preserving optional-prop defaults) across Build, the Discovered-tile preview, and the logged-out share preview; extend it, don't re-style a new one. Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
 - **Design System detail (fonts, palette, nav, logo assets) now lives in DESIGN_SPEC.md, not CLAUDE.md** — CLAUDE.md no longer carries the app-wide design-system summary. Full detail: Design System in DESIGN_SPEC.md.
-- **AI Layer's conversational-behavior detail (system-prompt building, recipe-parsing consolidation, recipe context injection, formatting house style, microcopy voice) moved out of CLAUDE.md's AI Layer section** — the model/API/streaming facts and the `ai-chat`/grocery-enrichment boundary warnings stay in CLAUDE.md. Full detail: AI Layer — Conversational Behavior in FEATURE_SPECS.md.
+- **AI Layer's conversational-behavior detail (system-prompt building, recipe-parsing consolidation, context injection, formatting/microcopy voice) moved out of CLAUDE.md's AI Layer section** — model/API/streaming facts and the `ai-chat`/grocery-enrichment boundary warnings stay here. Full detail: AI Layer — Conversational Behavior in FEATURE_SPECS.md.
 - **Build Conversation Persistence moved to FEATURE_SPECS.md** — Build state (`buildMessages`, `buildConversationHistory`, `buildCurrentRecipe`, etc.) lives at App level, not in Cook, and survives tab switches/nav/save. Full detail: Build Conversation Persistence in FEATURE_SPECS.md.
 - **Chat from Recipe Card moved to FEATURE_SPECS.md** — `transferToRecipeChat` is the only sanctioned path from a saved Recipe Card into Build; RecipeCard has no closure access to App-level setters. Full detail: Chat from Recipe Card in FEATURE_SPECS.md.
-- **Most Standing Cleanup / Watch Items bullets moved to FEATURE_SPECS.md** — only the genuinely universal ones (schema-is-dashboard-only, the TS-error-count-drift caution, the loading-spinner-reuse note, the Fraunces/Lazydog non-loading fact, and the A2A-sharing-items-live-elsewhere pointer) remain in CLAUDE.md. Full detail: Standing Cleanup — Relocated Items in FEATURE_SPECS.md.
+- **Most Standing Cleanup / Watch Items bullets moved to FEATURE_SPECS.md** — only the universal ones (schema-is-dashboard-only, TS-error-count-drift, loading-spinner-reuse, Fraunces/Lazydog non-loading, A2A-items-live-elsewhere) remain here. Full detail: Standing Cleanup — Relocated Items in FEATURE_SPECS.md.
 - **`log_event()` (`SECURITY DEFINER`) is the ONLY write path into deny-all `user_events`** — `logEvent` (`src/lib/events.ts`) is fire-and-forget (never await/chain/gate control flow on it), props are IDs/small enums only, never free text or recipe content. Full detail: Behavior & Funnel Instrumentation (user_events) in FEATURE_SPECS.md.
-- **Pairings non-negotiables: `alcohol_ok` NULL reads as no-alcohol everywhere; pairings/drink prefs never enter a share or send snapshot; the drink-carrier list stays separate from `ALLERGEN_SYNONYM_MAP`; `filterPairings` runs on every generated AND every cached set, never skipped.** Full detail: Pairings in FEATURE_SPECS.md.
-- **`delete_user_account_data()` is the sole data-deletion step for account deletion — any new table holding a user reference must be added to both its deletion statements and its zero-rows verification block**, or that table's data silently survives account deletion forever. Full detail: Account Deletion in FEATURE_SPECS.md.
-- **`runAllergyGatedGeneration` (inside `Cook`, App.tsx) is the ONLY path into Build recipe generation — never inline a new parse → scan → `setCurrentRecipe` sequence; a new input path gets its own `source` label.** The gate runs pre-preview only — there is no save-time re-check — so any future path that saves a recipe without first showing the gated preview must add its own scan. Full detail: Allergy Gate Consolidation in FEATURE_SPECS.md.
+- **Pairings non-negotiables: `alcohol_ok` NULL reads as no-alcohol everywhere; pairings/drink prefs never enter a share or send snapshot; the drink-carrier list stays separate from `ALLERGEN_SYNONYM_MAP`; `filterPairings` runs on every generated AND cached set, never skipped.** Full detail: Pairings in FEATURE_SPECS.md.
+- **`delete_user_account_data()` is the sole data-deletion step for account deletion — any new table holding a user reference must be added to both its deletion statements and zero-rows verification block**, or that table's data silently survives account deletion forever. Full detail: Account Deletion in FEATURE_SPECS.md.
+- **`runAllergyGatedGeneration` (`Cook.tsx`) is the ONLY path into Build recipe generation** — never inline a new parse → scan → `setCurrentRecipe` sequence; a new input path gets its own `source` label. The gate runs pre-preview only, no save-time re-check — a future path saving without first showing the gated preview must add its own scan. Full detail: Allergy Gate Consolidation in FEATURE_SPECS.md.
 - **Voice input only ever calls `setInput` (`onChange`) — never `sendMessage`, never auto-send.** `CookInputBar`'s `voiceEnabled` prop (wired on Build's main input and the saved-recipe chat box) shares one `useVoiceRecording` hook; a transcript always lands in the box for the user to edit and send manually. Full detail: Voice Input (Build) in FEATURE_SPECS.md.
 
 ---
@@ -124,18 +146,11 @@ table. Share tokens are `crypto.randomUUID()`. History: Recipe Sharing in
 FEATURE_SPECS.md.
 
 **Key schema decisions:**
-- Ingredients stored as **free-text strings**, NOT structured `{amount, unit}`. Deliberate and load-bearing: fits the free-text nature of AI cooking ("a good glug of olive oil"); AI normalizes on demand where structure is needed. The AI is the bridge between free-text recipes and any feature that computes over ingredients (grocery, future pantry/nutrition/scaling). Full structured-storage migration is a trigger-gated option — revisit ONLY if a feature must compute across the whole library's quantities in *stored* form.
-- `steps` is a JSONB array inside `recipes` (never searched independently). Each
-  element is a `RecipeStep` (`string | { title, instruction }`) — see "Recipe Step
-  Titles" in FEATURE_SPECS.md.
+- Ingredients stored as **free-text strings**, NOT structured `{amount, unit}`. Deliberate and load-bearing: fits the free-text nature of AI cooking ("a good glug of olive oil"); AI normalizes on demand where structure is needed — the bridge between free-text recipes and any feature that computes over ingredients (grocery, future pantry/nutrition/scaling). Full structured-storage migration is a trigger-gated option — revisit ONLY if a feature must compute across the whole library's quantities in *stored* form.
+- `steps` is a JSONB array inside `recipes` (never searched independently). Each element is a `RecipeStep` (`string | { title, instruction }`) — see "Recipe Step Titles" in FEATURE_SPECS.md.
 - Menu section canonical order (enforced in app code, not DB): apps → mains → sides → desserts → drinks.
-- `recipes.photo_url` (text, nullable) predates the Recipe Photos feature and sat
-  unused; `photo_version` (int4, not null, default 0) was added for that feature. See
-  "Recipe Photos" in FEATURE_SPECS.md.
-- **Cache trap: `source` (`'ai' | 'manual'`) is selected from the DB in both
-  `getSavedRecipesForCategory` and `getSavedRecipesAll`, but silently dropped in
-  the `.map()` that builds the cached `Recipe` object — it never reaches
-  `recipesByCategory`. Do not assume `recipe.source` is available from the cache.
+- `recipes.photo_url` (text, nullable) predates the Recipe Photos feature and sat unused; `photo_version` (int4, not null, default 0) was added for that feature. See "Recipe Photos" in FEATURE_SPECS.md.
+- **Cache trap: `source` (`'ai' | 'manual'`) is selected from the DB in both `getSavedRecipesForCategory` and `getSavedRecipesAll`, but silently dropped in the `.map()` that builds the cached `Recipe` object — never reaches `recipesByCategory`. Don't assume `recipe.source` is available from the cache.
 
 **PostgREST nested-embed gotcha:** when a table is embedded two levels deep (e.g.
 `recipe_categories` → `recipes` → `cook_events`), ordering/selecting on it requires
@@ -155,27 +170,25 @@ flag it. History: Account Identity in FEATURE_SPECS.md.
 
 - Model: `claude-sonnet-4-5` via Supabase Edge Function `ai-chat` (`/functions/v1/ai-chat`)
 - API key server-side only (`ANTHROPIC_API_KEY` in Edge Function env). Client sends the real caller's session access token, never the anon key — see the caller-auth convention below. Swapping LLM = one-line change in the edge function.
-- Streaming implemented (SSE, word-by-word) via `parseSSEStream` in App.tsx
+- Streaming implemented (SSE, word-by-word) via `parseSSEStream` (`data/shared.ts`), called from `Cook.tsx`
 - `max_tokens` = 4096 (raised from 2048 to give the grocery enrichment call headroom; Anthropic bills only generated tokens, so no cost/behavior change for normal turns)
 - Two modes: Brainstorm and Recipe. Never enter Recipe mode except on explicit user choice. Recipe card is never updated for technique/wine/tangent questions.
 
 **`ai-chat` requires a signed-in caller (locked 2026-10-24) but is still not a
-template for authenticated writes.** It now requires `verify_jwt = true` plus an
-in-code `auth.getUser()` check on a caller-scoped client (anon key + forwarded
-Authorization header) — the same convention as
-`transcribe-voice`/`copy-received-recipe-photo`/`delete-account` — run before any
-Anthropic call; a missing or invalid token gets a 401 and never reaches the model.
-Beyond confirming a real session exists, it does no per-user authorization: no
-row-level permission check, because it's a stateless AI proxy, not a writer of
-protected tables. `send_recipe_to_friend` (Account-to-Account Sharing — Build 3 in
-FEATURE_SPECS.md) is the app's FIRST `security definer` function and FIRST trusted
-server-side write to protected tables; it deliberately does NOT follow `ai-chat`'s
-pattern — it's called via `supabase.rpc(...)`, which carries the real caller's JWT,
-so `auth.uid()` inside the function is the true authenticated sender.
+template for authenticated writes.** `verify_jwt = true` plus an in-code
+`auth.getUser()` check on a caller-scoped client (anon key + forwarded Authorization
+header) — same convention as `transcribe-voice`/`copy-received-recipe-photo`/
+`delete-account` — runs before any Anthropic call; a missing/invalid token gets a
+401. Beyond confirming a session exists it does no per-user authorization — a
+stateless AI proxy, not a writer of protected tables. `send_recipe_to_friend`
+(Account-to-Account Sharing — Build 3, FEATURE_SPECS.md) is the FIRST `security
+definer` function and FIRST trusted server-side write; it does NOT follow this
+pattern — called via `supabase.rpc(...)`, which carries the real caller's JWT, so
+`auth.uid()` inside it is the true sender.
 
 **Convention: every call to `ai-chat` sends the real caller's session access
 token, never the anon key.** Every client call site fetches it via
-`getAccessToken()` (`src/tipsy/data.ts`) and sends it as the `Authorization:
+`getAccessToken()` (`data/shared.ts`, re-exported via `data.ts`) and sends it as the `Authorization:
 Bearer` header; `compute-slice`'s own server-to-server call to `ai-chat` forwards
 its caller's `Authorization` header unchanged rather than minting a new one or
 using the anon key. Any new caller that doesn't follow this gets a 401 — there is
@@ -189,7 +202,7 @@ lives only in the Supabase secret `OPENAI_API_KEY`, never in `ai-chat`'s env
 or the client. Audio and transcripts are never stored or logged. Full
 detail: Voice Input (Build) in FEATURE_SPECS.md.
 
-**Grocery enrichment is a SEPARATE AI island.** `enrichGroceryItems` (data.ts) is a
+**Grocery enrichment is a SEPARATE AI island.** `enrichGroceryItems` (`data/grocery.ts`) is a
 structured JSON-in/JSON-out utility with its own prompt
 (`GROCERY_ENRICHMENT_SYSTEM_PROMPT`, defined just above it). **Never merge, adapt
 from, or share code with the conversational system prompt (`buildSystemPrompt`)** —
@@ -204,23 +217,17 @@ contracts.
 - Email/password + Google OAuth, both working. Email confirmation disabled (intentional). Profile auto-created on signup via Postgres trigger.
 - Routing: no session → SignUp; session + `onboarding_complete` false → Onboarding; session + true → app shell, now opening on Home (see 2026-08-11 note above).
 - Onboarding: three questions (palate, inspiration, constraints), each writes to `profiles`; loader sets `onboarding_complete` true.
-- Signup persists `display_name` into `profiles` for both email/password and Google
-  OAuth, and silently derives a unique `handle` alongside it for genuinely new
-  profiles — no handle-capture screen. Full detail: "Account Identity" in
-  FEATURE_SPECS.md.
-- `getCurrentView()` has a fourth, logged-out `"shared-recipe"` state, for a
-  stranger with no session on a share link. `PENDING_SHARE_TOKEN_KEY`
-  (localStorage) carries the token through signup/sign-in, including the OAuth
-  round-trip. Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
+- Signup persists `display_name` into `profiles` for both email/password and Google OAuth, and silently derives a unique `handle` alongside it for new profiles — no handle-capture screen. Full detail: "Account Identity" in FEATURE_SPECS.md.
+- `getCurrentView()` has a fourth, logged-out `"shared-recipe"` state, for a stranger with no session on a share link. `PENDING_SHARE_TOKEN_KEY` (localStorage) carries the token through signup/sign-in, including the OAuth round-trip. Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
 
 **Duplicate SIGNED_IN event.** `onAuthStateChange` fires a duplicate SIGNED_IN when
 the browser tab regains focus. A `profileInitialized` ref prevents re-running
-profile/migration logic on subsequent events; it resets to false on logout so
-re-auth works. (This was the root cause of the old tab-refocus state-reset bug.) The
+profile/migration logic on subsequent events, resetting to false on logout so
+re-auth works (root cause of the old tab-refocus state-reset bug). The
 `display_name` backfill and silent handle derivation (Account Identity,
 FEATURE_SPECS.md) are wired inside this same gated block, not a second listener —
-they inherit the tab-refocus guard for free. Any future identity/signup logic
-belongs here too, not in a parallel listener.
+inheriting the tab-refocus guard for free. Future identity/signup logic belongs
+here too, never a parallel listener.
 
 ---
 
@@ -231,42 +238,41 @@ belongs here too, not in a parallel listener.
 - Server: no-op storage, `persistSession: false`, `detectSessionInUrl: false`
 - `getCurrentUserId()` uses `supabase.auth.getUser()` (not `getSession()`) for reliable production session retrieval.
 
-**Recipe List cache (Option 2).** Recipe data lives in App.tsx, not the list
-component: `recipesByCategory` state (keyed by category); `ensureRecipesLoaded()`
+**Recipe List cache (Option 2).** Recipe data lives in `App()` (App.tsx), not the
+list component: `recipesByCategory` state (keyed by category); `ensureRecipesLoaded()`
 fetches/caches before nav and on list mount when empty; `clearRecipeCache()`
 invalidates on save/edit/delete; the list re-fetches via a useEffect dependency on
-`recipesByCategory[categoryKey]`. **`RecipePicker.tsx` also reads from this same
-cache** (passed down as props) rather than fetching independently, which avoids a
-refetch/flash on its known double-mount. Full double-mount mechanism: Recipe List
-Cache (Option 2) — RecipePicker Double-Mount Detail in FEATURE_SPECS.md.
+`recipesByCategory[categoryKey]`. **`AllRecipes.tsx` and `DishScreen.tsx` read from
+this same cache** (as props) rather than fetching independently, avoiding a
+refetch/flash on the double-mount the pattern was built for — the original consumer,
+`RecipePicker.tsx`, was retired in the Dishes & Menus v1.5 rework (`866dacb`), role
+split across those two files. Full double-mount mechanism: Recipe List Cache
+(Option 2) — RecipePicker Double-Mount Detail in FEATURE_SPECS.md.
 
-**ScreenStage tree.** Unified structure: the current screen always renders in the
-same base-layer position; the outgoing screen renders as an overlay only during a
-transition. (Previously alternated between two JSX shapes, causing unmount/remount on
-every navigation.) NOTE: `paddingBottom: 64` (App.tsx ~lines 1669 & 1682) is
-hard-coded nav-bar clearance — content-box sizing, so the screen layer's actual box is
-64px taller than the true viewport. This already bit a real bottom sheet (Cook
-History's log-cook sheet): a `position: absolute; inset: 0` backdrop inherited the
-oversized containing block and pushed its Save button 64px below the visible screen.
-Fixed there via `position: fixed; bottom: 64` (matching the existing chat-input-bar
-pattern) instead of `absolute + inset: 0`. `PhotoCropOverlay` (see "Recipe Photos" in FEATURE_SPECS.md)
-uses this same `fixed; bottom: 64` pattern rather than `ExpandedRecipeOverlay`'s
-`absolute` + explicit-offset approach — `fixed` escapes the padded ScreenStage
-containing block, which is the actual protection against this trap. Nothing in the
-app renders over the nav bar; the crop overlay respects it like everything else. Any
-new full-height bottom sheet or overlay should use the same `fixed` pattern from the
-start. Someday cleanup: make the nav-bar clearance not hard-coded so this class of
-bug can't recur.
+**ScreenStage tree.** Unified structure: the current screen renders in the same
+base-layer position; the outgoing screen overlays only during a transition.
+(Previously alternated two JSX shapes, causing unmount/remount on every nav.) NOTE:
+`paddingBottom: 64` (`ScreenStage.tsx` ~lines 198 & 211) is hard-coded nav-bar
+clearance — content-box sizing, so the screen layer's box is 64px taller than the
+true viewport. This bit Cook History's log-cook sheet: a `position: absolute; inset:
+0` backdrop inherited the oversized containing block, pushing its Save button 64px
+below the visible screen — fixed via `position: fixed; bottom: 64` (matching the
+chat-input-bar pattern) instead of `absolute + inset: 0`. `PhotoCropOverlay` (Recipe
+Photos, FEATURE_SPECS.md) uses the same `fixed; bottom: 64` pattern rather than
+`ExpandedRecipeOverlay`'s `absolute` + explicit-offset approach — `fixed` escapes
+the padded containing block, the real protection against this trap. Any new
+full-height sheet/overlay should use `fixed` from the start. Someday: make the
+nav-bar clearance not hard-coded.
 
 **Bottom-nav structure & touch points.** Five tabs, in order: Home · Build ·
-Recipes · Grocery · Feed (`TAB_ORDER`, App.tsx ~716). Feed replaced Profile,
-2026-11-18; Account is no longer a tab — it's a pushed screen
-(`push({ name: "profile" })`) opened from an initials `Avatar` in Home's header.
-Changing the tab set touches ~7-8 places that are NOT derived from one another
-and must be edited in lockstep: `TAB_ORDER`, `BottomTabBar`'s own inline `tabs`
-array (icon/label), the `TabId` union, the `tabStacks` literal in three places
-(initial state, sign-out reset, dev reset-onboarding), and the non-aliased
-duplicate `TabId`-shaped union in `Home.tsx`'s `switchToTab` prop type.
+Recipes · Grocery · Feed (`TAB_ORDER`, App.tsx ~line 39). Feed replaced Profile,
+2026-11-18; Account is a pushed screen (`push({ name: "profile" })`), opened from
+an initials `Avatar` (`Profile.tsx`, used in `Home.tsx`'s header), not a tab.
+Changing the tab set touches 7 places, not derived from one another, edited in
+lockstep (verified by grep): the `TabId` union (`appTypes.ts`), `TAB_ORDER`
+(App.tsx), the `tabStacks` literal in three places in App.tsx (initial state,
+sign-out reset, dev reset-onboarding), `BottomTabBar.tsx`'s inline `tabs` array, and
+the duplicate `TabId`-shaped union in `Home.tsx`'s `switchToTab` prop type.
 
 **Lovable double-mount.** Built in Lovable → components mount twice in dev
 (StrictMode-equivalent). All async fetches use the ignore-flag pattern:
@@ -310,19 +316,18 @@ share-to-save. Full detail: Share-to-Save / Discovered in FEATURE_SPECS.md.
 - **Shared sheets and toasts live in `src/tipsy/BottomSheet.tsx`** (`BottomSheet`, `Toast`, `DragHandle`, `SheetKeyframes`) — every sheet/toast in the app, including Dishes & Menus' (`AddPartSheet`, `SaveToSheet`, `LogGroupingCookSheet`, etc.), is built on these. Don't fork a new sheet/toast implementation.
 - **After any change to the cook-posts/groupings DB schema, run the full post → unpost → re-post → save cycle locally before it reaches production.** `postCook`/`unpostCook` are reused generically across recipe-, dish-, and menu-kind posts, so a change aimed at one kind can silently break another.
 
-**Branch workflow for risky/structural changes** (tipsydinner.com is live): work on a
-branch → push → Vercel builds a preview → test on a real phone → merge to main only
-once verified. **Gotcha:** Google OAuth redirects to PRODUCTION, so logging into a
-branch preview needs a separate test account (real accounts bounce to production).
-Keep one test account around — but be deliberate about which account you're in when
-diagnosing: stray test accounts have twice caused identity-mismatch confusion (a
-"delete bug" and a menu-save failure that were both session-identity artifacts, not
-code defects).
+**Branch workflow for risky/structural changes** (tipsydinner.com is live): branch →
+push → Vercel preview → real-phone test → merge only once verified. **Gotcha:**
+Google OAuth redirects to PRODUCTION, so a branch preview login needs a separate
+test account (real accounts bounce to production). Keep one around, but be
+deliberate about which account you're in when diagnosing — stray test accounts have
+twice caused identity-mismatch confusion (a "delete bug" and a menu-save failure,
+both session-identity artifacts, not code defects).
 
 **Phone-specific UI changes (iOS keyboard, safe-area, viewport/zoom, scroll-lock, etc.)
-always get a Vercel preview + real-phone test before merging** — even small, isolated
-changes; desktop browser testing has repeatedly missed iOS-only regressions (the
-November 2026 keyboard-sheet/scroll-lock/LogCookTypePicker hotfixes).
+always get a Vercel preview + real-phone test before merging**, even small isolated
+ones — desktop testing has repeatedly missed iOS-only regressions (the November 2026
+keyboard-sheet/scroll-lock/LogCookTypePicker hotfixes).
 
 - Auto-approve edits: `/permissions`. Git checkpoint before risky changes: `git commit --allow-empty -m "checkpoint" && git push`. Rollback: `git reset --hard <hash> && git push origin main --force`.
 
@@ -330,9 +335,9 @@ November 2026 keyboard-sheet/scroll-lock/LogCookTypePicker hotfixes).
 
 ## Standing Cleanup / Watch Items
 
-- A standing baseline of pre-existing TypeScript errors unrelated to feature work. Re-count with `bunx tsc --noEmit` before claiming a change introduced zero new errors — do not trust a documented figure, it has drifted before. Baseline as of 2026-11-14 (`main` HEAD `ba5e4ff`): 4. Not noise by default — treat each as a possible real bug until checked. Drift history and a past baseline-error-that-was-real-bug case: Menus & Recipe-Delete Hardening in FEATURE_SPECS.md.
-- **Correction:** there is no reusable loading-spinner component. `Spinner.tsx` exists but has zero imports anywhere in the app (dead code). The "Updating…" pattern is inline in `GroceryList` (`App.tsx`), not a shared component — reusing it elsewhere (e.g. Occasions/Menus load flash) means copying the inline pattern, not importing something.
-- Account-to-account sharing's own standing cleanup/watch items live in their respective FEATURE_SPECS.md build sections, not here.
-- **Fraunces italic renders as generic serif app-wide, and Lazydog renders as its plain fallback — neither font's stylesheet/`@font-face` is actually wired.** Closed by decision 2026-09-20, not a bug to re-discover: known fix path is adding a Fraunces `<link>` next to the existing Inter one in `src/routes/__root.tsx`, and a `@font-face` block for `src/fonts/lazydog.ttf`; out of scope until a session deliberately picks it up. Every "Fraunces italic"/"Lazydog" instruction elsewhere in this doc is aspirational until then. See Fonts in Design System.
-- **Silent-success bug class: an operation reports success (no thrown error) while doing nothing or the wrong thing.** Current known instances: 5 `data.ts` delete helpers (`deleteCustomCategory`, `deleteOccasion`, `deleteMenu`, `removeRecipeFromMenuSection`'s delete, `clearGroceryItems`) don't check affected-row count and don't return a boolean; `ai-chat`'s `llm_usage` insert trusts a client-supplied `userId` instead of the verified JWT identity; a recipe delete never sweeps its own hero photo (`{recipeId}.jpg`) from storage. Full detail: Menus & Recipe-Delete Hardening and AI Layer — Conversational Behavior in FEATURE_SPECS.md.
-- **Un-awaited-async bug class: a fire-and-forget promise/IIFE where later code isn't ordered after it resolves.** Current known instances: `handleChipClick`'s un-awaited IIFE around `runAllergyGatedGeneration` (App.tsx); the historical `Occasions.tsx` un-awaited `saveOccasion` call (fixed 2026-09-24, merge `d62b107`, kept as a cautionary case). Full detail: Allergy Gate Consolidation and Menus & Recipe-Delete Hardening in FEATURE_SPECS.md.
+- A standing baseline of pre-existing TypeScript errors unrelated to feature work. Re-count with `bunx tsc --noEmit` before claiming zero new errors — don't trust a documented figure, it has drifted before. Baseline as of 2026-11-14 (`main` HEAD `ba5e4ff`): 4. Not noise by default — treat each as a possible real bug until checked. Drift history + a past baseline-error-that-was-real-bug case: Menus & Recipe-Delete Hardening in FEATURE_SPECS.md.
+- **Correction:** no reusable loading-spinner component exists. `Spinner.tsx` has zero imports anywhere (dead code). The "Updating…" pattern is inline in `GroceryList.tsx`, not shared — reusing it elsewhere means copying the pattern, not importing something.
+- Account-to-account sharing's own standing cleanup/watch items live in their FEATURE_SPECS.md build sections, not here.
+- **Fraunces italic renders as generic serif app-wide, and Lazydog as its plain fallback — neither font's `@font-face` is actually wired.** Closed by decision 2026-09-20, not a bug to re-discover: fix path is a Fraunces `<link>` next to the existing Inter one in `src/routes/__root.tsx`, plus a `@font-face` block for `src/fonts/lazydog.ttf`; out of scope until a session picks it up. Every "Fraunces italic"/"Lazydog" instruction elsewhere in this doc is aspirational until then. See Fonts in Design System.
+- **Silent-success bug class: an operation reports success (no thrown error) while doing nothing or the wrong thing.** Known instances: `deleteCustomCategory` (`data/categories.ts`) and `clearGroceryItems` (`data/grocery.ts`) don't check affected-row count or return a boolean (3 of the originally-named 5 — `deleteOccasion`, `deleteMenu`, `removeRecipeFromMenuSection` — no longer exist, removed with the Occasions/Menus retirement); `ai-chat`'s `llm_usage` insert trusts a client-supplied `userId` over the verified JWT identity; a recipe delete never sweeps its hero photo (`{recipeId}.jpg`) from storage. Full detail: Menus & Recipe-Delete Hardening and AI Layer — Conversational Behavior in FEATURE_SPECS.md.
+- **Un-awaited-async bug class: a fire-and-forget promise/IIFE where later code isn't ordered after it resolves.** Known instances: `handleChipClick`'s un-awaited IIFE around `runAllergyGatedGeneration` (`Cook.tsx`, intentional — see Allergy Gate Consolidation in FEATURE_SPECS.md); the historical `Occasions.tsx` un-awaited `saveOccasion` call (fixed 2026-09-24, merge `d62b107`, a cautionary case — `Occasions.tsx` no longer exists post-retirement). Full detail: Allergy Gate Consolidation and Menus & Recipe-Delete Hardening in FEATURE_SPECS.md.
