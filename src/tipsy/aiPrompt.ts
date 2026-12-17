@@ -230,22 +230,66 @@ export function scanRecipeDraftForBig9(recipe: RecipeDraft, targetIds: Big9Id[])
   return hits;
 }
 
+// A Big9Hit's `ingredient` field holds an actual ingredient name for an
+// scanIngredientsForBig9 hit, but a field label ("title"/"description"/
+// "step N") for a scanFreeTextForBig9 hit — see scanFreeTextForBig9's own
+// comment in allergyMap.ts. matchedTerm is the reliable discriminator: a
+// prose hit's matchedTerm is always scanFreeTextForBig9's synthesized
+// "(mentioned in <source>)" string, never a real synonym key.
+function isProseHit(hit: Big9Hit): boolean {
+  return hit.matchedTerm.startsWith("(mentioned in ");
+}
+
 // Builds the louder, corrective system-prompt addendum used on a
-// regeneration attempt after scanIngredientsForBig9 found a hit. Named
-// ingredients + allergens so the model has something concrete to avoid the
-// second time, not just a repeat of the same standing instruction it already
-// missed once.
+// regeneration attempt after a Big-9 hit. Named ingredients + allergens so
+// the model has something concrete to avoid the second time, not just a
+// repeat of the same standing instruction it already missed once. Prose
+// hits (title/description/step text) are phrased separately from ingredient
+// hits so a field label is never presented as if it were an ingredient
+// (e.g. never "title (contains peanut)").
 export function buildAllergenCorrectionNote(hits: Big9Hit[]): string {
-  const uniquePairs = Array.from(
-    new Set(hits.map((h) => `${h.ingredient} (contains ${BIG9_DISPLAY_NAMES[h.allergen]})`))
+  const ingredientPhrases = Array.from(
+    new Set(
+      hits
+        .filter((h) => !isProseHit(h))
+        .map((h) => `${h.ingredient} (contains ${BIG9_DISPLAY_NAMES[h.allergen]})`)
+    )
   );
-  return `\n\nCRITICAL CORRECTION: your previous attempt included ${uniquePairs.join(", ")} — this is a hard allergen for this user and must never appear. Regenerate the ENTIRE recipe from scratch with none of it and no ingredient derived from it. Check every component — sauces, garnishes, coatings, stocks — for hidden sources before responding.`;
+  const prosePhrases = Array.from(
+    new Set(
+      hits
+        .filter(isProseHit)
+        .map((h) => `the ${h.ingredient} mentioned ${BIG9_DISPLAY_NAMES[h.allergen]}`)
+    )
+  );
+  const allPhrases = [...ingredientPhrases, ...prosePhrases];
+  return `\n\nCRITICAL CORRECTION: your previous attempt included ${allPhrases.join(", ")} — this is a hard allergen for this user and must never appear. Regenerate the ENTIRE recipe from scratch with none of it and no ingredient derived from it. Check every component — sauces, garnishes, coatings, stocks — for hidden sources before responding.`;
 }
 
 // Honest failure copy for when every attempt still contained a hit. Matches
 // the app's lowercase microcopy voice (see "filed away.", "uncorking…" etc.
-// in CLAUDE.md) — never shows the recipe, never pretends it succeeded.
+// in CLAUDE.md) — never shows the recipe, never pretends it succeeded. Only
+// ever names allergens, never hit.ingredient, so prose hits (where that
+// field holds a field label, not an ingredient) can't leak a label here.
 export function allergenFailureMessage(hits: Big9Hit[]): string {
   const allergenNames = Array.from(new Set(hits.map((h) => BIG9_DISPLAY_NAMES[h.allergen])));
   return `couldn't build a version without ${allergenNames.join(", ")} — try rephrasing what you're looking for.`;
 }
+
+// Stuck-dots fix: the model can emit a '<recipe>' block that fails
+// parseRecipeFromAIResponse's strict all-fields-present check (e.g. cut off
+// mid-stream, or missing a required tag). Previously this fell through to
+// the "clean, no recipe this turn" branch, which both leaked the raw
+// half-formed XML into the chat/history and — since generatingRecipe was
+// only cleared inside the `if (parsedRecipe)` branch — left the recipe-
+// generating dots spinning forever. This function names that case
+// specifically: a '<recipe>' tag is present (the model was clearly
+// attempting a recipe) but parsing still failed. Pattern-matched off the
+// all-rejected branch's shape, not a "clean" response — Cook.tsx must
+// treat it as a terminal failure (show UNREADABLE_RECIPE_MESSAGE, never the
+// raw text, no further regeneration attempt), not get another retry.
+export function isUnreadableRecipeResponse(fullText: string, parsedRecipe: RecipeDraft | null): boolean {
+  return parsedRecipe === null && fullText.includes("<recipe>");
+}
+
+export const UNREADABLE_RECIPE_MESSAGE = "That one didn't come out right. Want to try again?";

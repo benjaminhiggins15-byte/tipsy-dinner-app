@@ -11,7 +11,7 @@ import { type Screen, type ProfileType, type BuildMessage, type ConversationMess
 import { effectiveAllergensForScan, type Big9Hit } from "./allergyMap";
 import SaveRecipeFlow from "./SaveRecipeFlow";
 import ExpandedRecipeOverlay from "./ExpandedRecipeOverlay";
-import { type RecipeDraft, buildSystemPrompt, parseRecipeFromAIResponse, scanRecipeDraftForBig9, MAX_ALLERGEN_SAFE_ATTEMPTS, buildAllergenCorrectionNote, allergenFailureMessage } from "./aiPrompt";
+import { type RecipeDraft, buildSystemPrompt, parseRecipeFromAIResponse, scanRecipeDraftForBig9, MAX_ALLERGEN_SAFE_ATTEMPTS, buildAllergenCorrectionNote, allergenFailureMessage, isUnreadableRecipeResponse, UNREADABLE_RECIPE_MESSAGE } from "./aiPrompt";
 import { RecipeGeneratingIndicator } from "./smallUi";
 import { supabase } from "../lib/supabase";
 import { logEvent, isAccountDeletionInFlight } from "../lib/events";
@@ -267,6 +267,21 @@ export function Cook({ back, push, finishSaveRecipe, screen, isTabRoot, profile,
 
         const parsedRecipe = parseRecipeFromAIResponse(fullText, currentRecipe?.sourceId, currentRecipe?.sourceTitle);
 
+        // A '<recipe>' block was attempted but didn't parse (e.g. cut off
+        // mid-stream, missing a required tag) — never show/save the raw
+        // half-formed XML, and never leave the generating-dots indicator
+        // stuck on. Terminal, like the exhausted-retries branch below: no
+        // further regeneration attempt.
+        if (isUnreadableRecipeResponse(fullText, parsedRecipe)) {
+          console.error("Allergen backstop: recipe response failed to parse", fullText);
+          setGeneratingRecipe(false);
+          setMessages((m) => m.map(msg =>
+            msg.id === aiMessageId ? { ...msg, text: UNREADABLE_RECIPE_MESSAGE } : msg
+          ));
+          setConversationHistory([...history, { role: "assistant", content: UNREADABLE_RECIPE_MESSAGE }]);
+          return;
+        }
+
         // Deterministic allergen backstop — scan the ACTUAL parsed recipe (title,
         // description, ingredients, and step text) against this user's Big-9
         // allergens before showing or saving anything.
@@ -281,11 +296,11 @@ export function Cook({ back, push, finishSaveRecipe, screen, isTabRoot, profile,
 
           // Update conversation history
           setConversationHistory([...history, { role: "assistant", content: fullText }]);
+          setGeneratingRecipe(false);
 
           // Handle recipe if present (update the existing recipe)
           if (parsedRecipe) {
             setCurrentRecipe(parsedRecipe);
-            setGeneratingRecipe(false);
 
             // Trigger mini player animation
             if (!recipeRevealed) {

@@ -17,8 +17,15 @@
 //
 // Run with: bun run src/tipsy/big9BuildChatHardening.test.ts
 
-import { scanRecipeDraftForBig9 } from "./aiPrompt";
-import { effectiveAllergensForScan, type StructuredAllergies, type Big9Hit } from "./allergyMap";
+import {
+  scanRecipeDraftForBig9,
+  parseRecipeFromAIResponse,
+  isUnreadableRecipeResponse,
+  buildAllergenCorrectionNote,
+  allergenFailureMessage,
+  UNREADABLE_RECIPE_MESSAGE,
+} from "./aiPrompt";
+import { effectiveAllergensForScan, type StructuredAllergies, type Big9Hit, type Big9Id } from "./allergyMap";
 
 let pass = 0;
 let fail = 0;
@@ -182,6 +189,147 @@ function main() {
     check(
       "hidden carrier (mayo -> egg) caught",
       hits.some((h) => h.allergen === "egg" && h.matchedTerm === "mayo")
+    );
+  }
+
+  // --- (3) STUCK-DOTS FIX: UNREADABLE-RECIPE DETECTION ----------------------
+
+  {
+    const fullText = `Here you go!
+
+<recipe>
+<title>Peanut-Free Satay</title>
+<description>A rich peanut-free satay sauce.</description>
+</recipe>`;
+    const parsed = parseRecipeFromAIResponse(fullText);
+    check("unparseable recipe fixture actually parses to null (sanity check)", parsed === null);
+    check(
+      "'<recipe>' present but unparseable -> treated as unreadable",
+      isUnreadableRecipeResponse(fullText, parsed) === true
+    );
+  }
+
+  {
+    const fullText =
+      "Peanut sauce usually gets its depth from a mix of peanut butter, lime, and fish sauce — want me to walk through a version?";
+    const parsed = parseRecipeFromAIResponse(fullText);
+    check("ordinary-chat fixture has no '<recipe>' tag", !fullText.includes("<recipe>"));
+    check(
+      "ordinary chat with no '<recipe>' -> NOT treated as unreadable",
+      isUnreadableRecipeResponse(fullText, parsed) === false
+    );
+  }
+
+  {
+    const fullText = `Here's a clean version!
+
+<recipe>
+<title>Clean Peanut-Free Satay Sauce</title>
+<description>A rich, nutty-tasting satay sauce made without any peanut.</description>
+<ingredients>
+<item><name>coconut milk</name><qty>1 cup</qty></item>
+<item><name>soy sauce</name><qty>2 tbsp</qty></item>
+</ingredients>
+<steps>
+<step title="Combine">Whisk the coconut milk and soy sauce together in a saucepan.</step>
+<step title="Simmer">Simmer over low heat until slightly thickened.</step>
+</steps>
+</recipe>`;
+    const parsed = parseRecipeFromAIResponse(fullText);
+    check("valid-recipe fixture actually parses (sanity check)", parsed !== null);
+    check(
+      "valid recipe -> NOT treated as unreadable",
+      isUnreadableRecipeResponse(fullText, parsed) === false
+    );
+  }
+
+  // --- (4) RETRY-NOTE / FAILURE-MESSAGE WORDING -----------------------------
+
+  {
+    const proseHits: Big9Hit[] = [
+      { allergen: "peanut", ingredient: "title", matchedTerm: "(mentioned in title)" },
+      { allergen: "egg", ingredient: "description", matchedTerm: "(mentioned in description)" },
+      { allergen: "shellfish", ingredient: "step 2", matchedTerm: "(mentioned in step 2)" },
+    ];
+    const note = buildAllergenCorrectionNote(proseHits);
+    check(
+      "retry note for prose hits never presents 'title' as an ingredient (no 'title (contains')",
+      !/title\s*\(contains/i.test(note)
+    );
+    check(
+      "retry note for prose hits never presents 'description' as an ingredient",
+      !/description\s*\(contains/i.test(note)
+    );
+    check(
+      "retry note for prose hits never presents 'step N' as an ingredient",
+      !/step\s*\d+\s*\(contains/i.test(note)
+    );
+    check("retry note for prose hits still names peanut", /peanut/i.test(note));
+    check("retry note for prose hits still names egg", /egg/i.test(note));
+    check("retry note for prose hits still names shellfish", /shellfish/i.test(note));
+
+    const failureMsg = allergenFailureMessage(proseHits);
+    check(
+      "failure message for prose hits never presents 'title'/'description'/'step N' as an ingredient",
+      !/title\s*\(contains/i.test(failureMsg) &&
+        !/description\s*\(contains/i.test(failureMsg) &&
+        !/step\s*\d+\s*\(contains/i.test(failureMsg)
+    );
+    check(
+      "failure message for prose hits names the allergens",
+      /peanut/i.test(failureMsg) && /egg/i.test(failureMsg) && /shellfish/i.test(failureMsg)
+    );
+  }
+
+  {
+    const ingredientHits: Big9Hit[] = [
+      { allergen: "peanut", ingredient: "crushed peanuts", matchedTerm: "peanut" },
+    ];
+    const note = buildAllergenCorrectionNote(ingredientHits);
+    check(
+      "retry note for a real ingredient hit still names the ingredient and allergen",
+      note.includes("crushed peanuts") && /peanut/i.test(note)
+    );
+
+    const failureMsg = allergenFailureMessage(ingredientHits);
+    check(
+      "failure message for a real ingredient hit still names the allergen",
+      /peanut/i.test(failureMsg)
+    );
+  }
+
+  // --- (5) PEANUT-ALLERGY GUARD TESTS (detection behavior must be byte-identical) --
+
+  {
+    const allergies: StructuredAllergies = { big9: ["peanut"], other: [] };
+    const hits = scan(allergies, draft({ title: "Gluten-Free Peanut Sauce" }));
+    check(
+      "guard: 'Gluten-Free Peanut Sauce' title still flags peanut (no '-free' exemption added)",
+      hits.some((h) => h.allergen === "peanut" && h.ingredient === "title")
+    );
+  }
+
+  {
+    const allergies: StructuredAllergies = { big9: ["peanut"], other: [] };
+    const hits = scan(
+      allergies,
+      draft({
+        title: "Peanut-Free Satay",
+        steps: ["Toast the rice.", "Fold in crushed peanuts for crunch."],
+      })
+    );
+    check(
+      "guard: 'Peanut-Free Satay' title with crushed peanuts in a step still flags peanut from the step (no '-free' exemption added)",
+      hits.some((h) => h.allergen === "peanut" && h.ingredient === "step 2")
+    );
+  }
+
+  {
+    const allergies: StructuredAllergies = { big9: ["peanut"], other: [] };
+    const hits = scan(allergies, draft({ ingredients: [ing("peanuts"), ing("rice noodles")] }));
+    check(
+      "guard: peanuts in ingredients under a clean title still flags peanut on the ingredient",
+      hits.some((h) => h.allergen === "peanut" && h.ingredient === "peanuts")
     );
   }
 
