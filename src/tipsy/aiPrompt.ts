@@ -240,30 +240,63 @@ function isProseHit(hit: Big9Hit): boolean {
   return hit.matchedTerm.startsWith("(mentioned in ");
 }
 
+// Joins a list of strings into a natural-language clause: "a", "a and b",
+// "a, b, and c". Used throughout buildAllergenCorrectionNote so its wording
+// stays grammatical regardless of how many sources/allergens a retry hit.
+function joinWithAnd(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
 // Builds the louder, corrective system-prompt addendum used on a
-// regeneration attempt after a Big-9 hit. Named ingredients + allergens so
-// the model has something concrete to avoid the second time, not just a
-// repeat of the same standing instruction it already missed once. Prose
-// hits (title/description/step text) are phrased separately from ingredient
-// hits so a field label is never presented as if it were an ingredient
-// (e.g. never "title (contains peanut)").
+// regeneration attempt after a Big-9 hit. Grouped by allergen (not just
+// listed hit-by-hit) so multi-hit/multi-allergen notes stay grammatical.
+// Critically, this doesn't just name what slipped through — it also tells
+// the model to stop writing the allergen's name at all, including in a
+// negated form like "peanut-free" or "no peanut". Without that instruction
+// a retry could rename the dish "Peanut-Free Satay" (itself a hard allergen
+// mention per the word-boundary scanner — see allergyMap.ts's scanner,
+// which has no negation awareness by design) and get rejected every time,
+// looking identical to a stuck loop from the user's side.
 export function buildAllergenCorrectionNote(hits: Big9Hit[]): string {
-  const ingredientPhrases = Array.from(
-    new Set(
-      hits
-        .filter((h) => !isProseHit(h))
-        .map((h) => `${h.ingredient} (contains ${BIG9_DISPLAY_NAMES[h.allergen]})`)
-    )
-  );
-  const prosePhrases = Array.from(
-    new Set(
-      hits
-        .filter(isProseHit)
-        .map((h) => `the ${h.ingredient} mentioned ${BIG9_DISPLAY_NAMES[h.allergen]}`)
-    )
-  );
-  const allPhrases = [...ingredientPhrases, ...prosePhrases];
-  return `\n\nCRITICAL CORRECTION: your previous attempt included ${allPhrases.join(", ")} — this is a hard allergen for this user and must never appear. Regenerate the ENTIRE recipe from scratch with none of it and no ingredient derived from it. Check every component — sauces, garnishes, coatings, stocks — for hidden sources before responding.`;
+  const groups = new Map<Big9Id, { proseSources: string[]; ingredientNames: string[] }>();
+  for (const hit of hits) {
+    const group = groups.get(hit.allergen) ?? { proseSources: [], ingredientNames: [] };
+    const bucket = isProseHit(hit) ? group.proseSources : group.ingredientNames;
+    if (!bucket.includes(hit.ingredient)) bucket.push(hit.ingredient);
+    groups.set(hit.allergen, group);
+  }
+
+  const allergenIds = Array.from(groups.keys());
+  const allergenNames = allergenIds.map((id) => BIG9_DISPLAY_NAMES[id]);
+  const isPlural = allergenIds.length > 1;
+
+  const whereSentences = allergenIds.map((id) => {
+    const { proseSources, ingredientNames } = groups.get(id)!;
+    const name = BIG9_DISPLAY_NAMES[id];
+    const sentences: string[] = [];
+    if (proseSources.length > 0) {
+      sentences.push(`The ${joinWithAnd(proseSources)} mentioned ${name}.`);
+    }
+    if (ingredientNames.length > 0) {
+      sentences.push(`Your ingredients included ${joinWithAnd(ingredientNames)}, a source of ${name}.`);
+    }
+    return sentences.join(" ");
+  });
+
+  const allergenList = joinWithAnd(allergenNames);
+  const hardAllergenSentence = isPlural
+    ? "These are hard allergens for this user: never use them or any ingredient derived from them."
+    : "This is a hard allergen for this user: never use it or any ingredient derived from it.";
+  const negationList = allergenNames
+    .map((name) => `"${name}-free", "no ${name}" or "without ${name}"`)
+    .join("; ");
+  const neverWriteSentence = isPlural
+    ? `Do not write the words ${allergenList} anywhere in your reply, not even to say the dish is free of them (no ${negationList}).`
+    : `Do not write the word ${allergenList} anywhere in your reply, not even to say the dish is free of it (no ${negationList}).`;
+
+  return `\n\nCRITICAL CORRECTION: your previous attempt can't be used. ${whereSentences.join(" ")} ${hardAllergenSentence} Check every component (sauces, garnishes, coatings, stocks) for hidden sources. ${neverWriteSentence} Choose a title that describes what IS in the dish. Regenerate the ENTIRE recipe from scratch, complete, in the required <recipe> format.`;
 }
 
 // Honest failure copy for when every attempt still contained a hit. Matches

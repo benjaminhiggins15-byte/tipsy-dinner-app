@@ -298,6 +298,90 @@ function main() {
     );
   }
 
+  // --- (4b) RETRY NOTE MUST TELL THE AI TO STOP NAMING THE ALLERGEN ---------
+  // (regression for: "your previous attempt included the title mentioned
+  // peanut, the description mentioned peanut" — ungrammatical, and never
+  // told the AI to stop writing "peanut-free"/"no peanut", so a retry could
+  // rename the dish "Peanut-Free Satay" and be rejected again forever)
+
+  function checksDoNotWriteWord(note: string, allergen: string) {
+    return (
+      new RegExp(`do not write the words?\\s+.*\\b${allergen}\\b`, "i").test(note) &&
+      note.includes(`"${allergen}-free"`) &&
+      note.includes(`"no ${allergen}"`) &&
+      note.includes(`"without ${allergen}"`)
+    );
+  }
+
+  {
+    // title + description hit, single allergen
+    const hits: Big9Hit[] = [
+      { allergen: "peanut", ingredient: "title", matchedTerm: "(mentioned in title)" },
+      { allergen: "peanut", ingredient: "description", matchedTerm: "(mentioned in description)" },
+    ];
+    const note = buildAllergenCorrectionNote(hits);
+    check(
+      "prose hit (title+description): note no longer contains 'included the title mentioned'",
+      !note.includes("included the title mentioned")
+    );
+    check(
+      "prose hit (title+description): note tells the AI not to write 'peanut', including the '-free'/'no'/'without' forms",
+      checksDoNotWriteWord(note, "peanut")
+    );
+    check(
+      "prose hit (title+description): note still says the allergen/derived ingredients must never be used",
+      /derived from/i.test(note)
+    );
+    check(
+      "prose hit (title+description): note still says to check sauces, garnishes, coatings, stocks",
+      /sauces/i.test(note) && /garnishes/i.test(note) && /coatings/i.test(note) && /stocks/i.test(note)
+    );
+    check(
+      "prose hit (title+description): note asks for the complete recipe in the required <recipe> format",
+      /complete/i.test(note) && note.includes("<recipe>")
+    );
+  }
+
+  {
+    // ingredient-only hit, single allergen
+    const hits: Big9Hit[] = [{ allergen: "peanut", ingredient: "crushed peanuts", matchedTerm: "peanut" }];
+    const note = buildAllergenCorrectionNote(hits);
+    check(
+      "ingredient hit: note still names the offending ingredient",
+      note.includes("crushed peanuts")
+    );
+    check(
+      "ingredient hit: note tells the AI not to write 'peanut', including the '-free'/'no'/'without' forms",
+      checksDoNotWriteWord(note, "peanut")
+    );
+    check(
+      "ingredient hit: note asks for the complete recipe in the required <recipe> format",
+      /complete/i.test(note) && note.includes("<recipe>")
+    );
+  }
+
+  {
+    // mixed hit: a prose hit and an ingredient hit, two different allergens
+    const hits: Big9Hit[] = [
+      { allergen: "peanut", ingredient: "title", matchedTerm: "(mentioned in title)" },
+      { allergen: "egg", ingredient: "mayo", matchedTerm: "egg" },
+    ];
+    const note = buildAllergenCorrectionNote(hits);
+    check("mixed hit: note still names the offending ingredient (mayo)", note.includes("mayo"));
+    check(
+      "mixed hit: note tells the AI not to write 'peanut', including the '-free'/'no'/'without' forms",
+      checksDoNotWriteWord(note, "peanut")
+    );
+    check(
+      "mixed hit: note tells the AI not to write 'egg', including the '-free'/'no'/'without' forms",
+      checksDoNotWriteWord(note, "egg")
+    );
+    check(
+      "mixed hit: note asks for the complete recipe in the required <recipe> format",
+      /complete/i.test(note) && note.includes("<recipe>")
+    );
+  }
+
   // --- (5) PEANUT-ALLERGY GUARD TESTS (detection behavior must be byte-identical) --
 
   {
